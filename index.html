@@ -263,16 +263,18 @@ class Player {
     this.animTimer+=dt;
     this.comboTimer=Math.max(0,this.comboTimer-dt);
 
-    let mx=0,my=0;
-    if (this.isPlayer1) {
-      if (touchJoystick.active && isMobile) { mx=touchJoystick.dx; my=touchJoystick.dy; }
-      else { if(keys['KeyA']||keys['ArrowLeft'])mx-=1; if(keys['KeyD']||keys['ArrowRight'])mx+=1; if(keys['KeyW']||keys['ArrowUp'])my-=1; if(keys['KeyS']||keys['ArrowDown'])my+=1; }
-    } else {
-      if(keys['ArrowLeft'])mx-=1; if(keys['ArrowRight'])mx+=1; if(keys['ArrowUp'])my-=1; if(keys['ArrowDown'])my+=1;
+    if(!this.aiControlled){
+      let mx=0,my=0;
+      if (this.isPlayer1) {
+        if (touchJoystick.active && isMobile) { mx=touchJoystick.dx; my=touchJoystick.dy; }
+        else { if(keys['KeyA']||keys['ArrowLeft'])mx-=1; if(keys['KeyD']||keys['ArrowRight'])mx+=1; if(keys['KeyW']||keys['ArrowUp'])my-=1; if(keys['KeyS']||keys['ArrowDown'])my+=1; }
+      } else {
+        if(keys['ArrowLeft'])mx-=1; if(keys['ArrowRight'])mx+=1; if(keys['ArrowUp'])my-=1; if(keys['ArrowDown'])my+=1;
+      }
+      if(mx!==0||my!==0){const l=Math.sqrt(mx*mx+my*my);mx/=l;my/=l;this.facingRight=mx>=0;}
+      const speed=this.isGoalkeeper?180:230;
+      this.vx=mx*speed;this.vy=my*speed;
     }
-    if(mx!==0||my!==0){const l=Math.sqrt(mx*mx+my*my);mx/=l;my/=l;this.facingRight=mx>=0;}
-    const speed=this.isGoalkeeper?180:230;
-    this.vx=mx*speed;this.vy=my*speed;
 
     if(this.skillType==='slide'&&this.skillEffect>0){const d=this.facingRight?1:-1;this.vx+=d*400;this.vy*=0.2;}
 
