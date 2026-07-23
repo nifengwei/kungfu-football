@@ -246,7 +246,7 @@ class Player {
     this.skillEffect=0;this.skillType=null;
     this.facingRight=team==='red';
     this.animTimer=Math.random()*10;this.stunned=0;this.frozen=0;this.trail=[];
-    this.comboCount=0;this.comboTimer=0;
+    this.comboCount=0;this.comboTimer=0;this.aiControlled=false;
     this.skills = isGoalkeeper
       ? ['slide']
       : (isPlayer1 ? ['whirlwind','powerShot','fireKick'] : ['slide','iceFreeze','dragonShot']);
@@ -509,7 +509,7 @@ class Game {
     for(let p of this.players){
       p.vx=0;p.vy=0;p.hasBall=false;p.stunned=0;p.frozen=0;
       p.skillEffect=0;p.skillType=null;p.comboCount=0;p.comboTimer=0;
-      p.energy=100;
+      p.energy=100;p.aiControlled=this.aiControlled&&!p.isPlayer1;
     }
   }
 
@@ -648,42 +648,77 @@ class Game {
   updateAI(dt) {
     if (!this.aiControlled) return;
     const ai=this.players[2],ball=this.ball;
+    const gk=this.players[3],gkR=this.players[1];
     this.aiTimer-=dt;
 
-    const diffSpeed = [0.6, 1.0, 1.5][this.difficulty]; // AI反应速度
-    const diffAggro = [0.05, 0.12, 0.22][this.difficulty]; // AI攻击性
+    const diffAggro = [0.08, 0.15, 0.25][this.difficulty];
+    const diffSkill = [0.03, 0.08, 0.14][this.difficulty];
 
     if (this.aiTimer<=0) {
-      this.aiTimer=[0.3,0.18,0.1][this.difficulty];
+      this.aiTimer=[0.25,0.14,0.08][this.difficulty];
+      const bd=Math.sqrt((ball.x-ai.x)**2+(ball.y-ai.y)**2);
 
       if (ai.hasBall) {
-        this.aiTarget={x:GOAL_LEFT_X+40,y:H/2+(Math.random()-0.5)*180};
-        if (ai.x<300&&Math.random()<diffAggro*2) this.playerAction(ai);
-        if (ai.x<350&&ai.energy>=40&&ai.skillCooldown<=0&&Math.random()<diffAggro) this.playerSkill(ai);
+        // 带球推进：向红方球门方向移动，加一些随机偏移
+        const targetX=GOAL_LEFT_X+60+Math.random()*100;
+        const targetY=Math.max(GOAL_Y+20,Math.min(GOAL_Y+GOAL_HEIGHT-20,H/2+(Math.random()-0.5)*150));
+        this.aiTarget={x:targetX,y:targetY};
+        // 接近球门时射门或技能
+        if(ai.x<320){
+          if(ai.energy>=40&&ai.skillCooldown<=0&&Math.random()<diffSkill*2)this.playerSkill(ai);
+          else if(Math.random()<0.4)this.playerAction(ai);
+        }
       } else {
-        const bd=Math.sqrt((ball.x-ai.x)**2+(ball.y-ai.y)**2);
-        if (bd<55) {
+        if(bd<70) {
+          // 追球
           this.aiTarget={x:ball.x,y:ball.y};
-          if (bd<38&&Math.random()<0.5*diffSpeed&&ai.kickCooldown<=0) this.playerAction(ai);
-          if (bd<55&&ai.energy>=25&&ai.skillCooldown<=0&&Math.random()<diffAggro*0.7) this.playerSkill(ai);
-        } else if (ball.x<W/2) {
-          this.aiTarget={x:Math.max(500,ball.x+60),y:ball.y};
+          if(bd<40&&ai.kickCooldown<=0&&Math.random()<0.6)this.playerAction(ai);
+          if(bd<55&&ai.energy>=25&&ai.skillCooldown<=0&&Math.random()<diffSkill)this.playerSkill(ai);
+        } else if(ball.x<W/2) {
+          // 球在AI半场，回防追球
+          this.aiTarget={x:ball.x+40,y:ball.y};
+        } else if(ball.x<ai.x) {
+          // 球在对方半场且在AI前面，前压
+          this.aiTarget={x:ball.x-60,y:ball.y+(Math.random()-0.5)*100};
         } else {
-          this.aiTarget={x:ball.x-100,y:ball.y+(Math.random()-0.5)*120};
+          // 球在AI身后，转身回追
+          this.aiTarget={x:ball.x+30,y:ball.y};
+        }
+        // 偶尔主动抢球位置预判
+        if(bd>100&&ball.vx!==0){
+          const predX=ball.x+ball.vx*0.5;
+          const predY=ball.y+ball.vy*0.5;
+          if(Math.random()<0.15)this.aiTarget={x:predX,y:predY};
         }
       }
     }
 
+    // 平滑移动向目标
     const dx=this.aiTarget.x-ai.x,dy=this.aiTarget.y-ai.y,dist=Math.sqrt(dx*dx+dy*dy);
-    if(dist>8){ai.vx=dx/dist*230;ai.vy=dy/dist*230;ai.facingRight=dx>0;}else{ai.vx=0;ai.vy=0;}
+    const aiSpeed=this.isGoalkeeper?180:240;
+    if(dist>6){
+      ai.vx=(dx/dist)*aiSpeed;
+      ai.vy=(dy/dist)*aiSpeed;
+    }else{
+      ai.vx*=0.85;ai.vy*=0.85;
+    }
 
-    // 门将AI
-    const gk=this.players[3],gkR=this.players[1];
-    const gkReact=[2.5,3.5,5.0][this.difficulty];
-    if(ball.x>W/2){gk.vy=Math.max(-180,Math.min(180,(ball.y-gk.y)*gkReact));}else{gk.vy*=0.85;}
-    gk.y=Math.max(GOAL_Y-30,Math.min(GOAL_Y+GOAL_HEIGHT+30,gk.y+gk.vy*dt));
-    if(ball.x<W/2){gkR.vy=Math.max(-180,Math.min(180,(ball.y-gkR.y)*gkReact));}else{gkR.vy*=0.85;}
-    gkR.y=Math.max(GOAL_Y-30,Math.min(GOAL_Y+GOAL_HEIGHT+30,gkR.y+gkR.vy*dt));
+    // 门将AI - 预判球轨迹
+    const gkReact=[3.5,5.0,6.5][this.difficulty];
+    [gk,gkR].forEach(g => {
+      const inDanger=(g.team==='red'&&ball.x<W/2)||(g.team==='blue'&&ball.x>W/2);
+      if(inDanger){
+        const predY=ball.y+ball.vy*0.3;
+        const targetY=Math.max(GOAL_Y+10,Math.min(GOAL_Y+GOAL_HEIGHT-10,predY));
+        const dy2=targetY-g.y;
+        g.vy=Math.max(-200,Math.min(200,dy2*gkReact));
+      }else{
+        // 回中
+        const centerY=GOAL_Y+GOAL_HEIGHT/2;
+        const dy2=centerY-g.y;
+        g.vy=Math.max(-100,Math.min(100,dy2*2));
+      }
+    });
   }
 
   checkGoal() {
@@ -703,7 +738,12 @@ class Game {
 
   startMatch() {
     this.state='PLAYING';this.score={red:0,blue:0};this.timeLeft=180;
-    this.resetPositions();this.matchStarted=true;
+    this.resetPositions();
+    // 设置AI控制标志
+    this.players[2].aiControlled=this.aiControlled;
+    this.players[3].aiControlled=this.aiControlled;
+    this.players[1].aiControlled=this.aiControlled;
+    this.matchStarted=true;
     this.audio.play('whistle');this.audio.startBGM();
   }
 
